@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7f8">
+  <title>Траектория — МКА Control</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="assets/styles.css?v=gps-panel-1">
+  <script src="assets/vendor/leaflet/leaflet.js" defer></script>
+  <script type="module" src="assets/app.js?v=gps-panel-1"></script>
+</head>
+<body class="flight">
+<a href="#main" class="skip-link">К содержимому</a>
+<main class="flight-content" id="main">
+  <div class="session-actions">
+    <span class="reception-status" role="status"><i class="dot" aria-hidden="true"></i><span data-stream-label>Подключение…</span></span>
+    <button class="button transmission-button" data-transmission data-state="unknown" aria-label="Остановить передачу" title="Управление МКА недоступно" disabled><span data-icon="stop" aria-hidden="true"></span><span>Остановить передачу</span></button>
+    <button class="button" data-export aria-label="CSV — скачать доступные пакеты" disabled><span data-icon="download" aria-hidden="true"></span><span>CSV</span></button>
+  </div>
+  <p class="data-warning" data-data-warning role="status" hidden></p>
+  <div class="flight-main">
+    <section class="panel flight-map" id="gps">
+      <div class="map-container" data-map>
+        <div class="map-canvas" data-map-canvas role="region" aria-label="Карта положения и траектории МКА"></div>
+        <div class="map-legend"><span class="row"><i class="legend-stroke" aria-hidden="true"></i>Траектория</span><span class="row map-gps" data-map-gps><i class="dot" aria-hidden="true"></i><span data-map-gps-label>Нет GPS</span></span></div>
+        <div class="map-notice" data-map-notice role="status" hidden></div>
+        <div class="map-controls">
+          <button class="icon-button" data-zoom="in" aria-label="Увеличить карту"><span data-icon="plus" aria-hidden="true"></span></button>
+          <button class="icon-button" data-zoom="out" aria-label="Уменьшить карту"><span data-icon="minus" aria-hidden="true"></span></button>
+          <button class="icon-button" data-zoom="reset" aria-label="Следовать за аппаратом" aria-pressed="true" title="Автоследование включено" disabled><span data-icon="target" aria-hidden="true"></span></button>
+        </div>
+      </div>
+    </section>
+    <aside class="flight-side">
+      <section class="panel position-panel">
+        <h2>Положение</h2>
+        <dl class="position-readings">
+          <div class="health-row"><dt>Координаты</dt><dd class="mono" data-value="coordinates">—</dd></div>
+          <div class="health-row"><dt>Высота GPS</dt><dd><span data-value="altitude">—</span> <span class="muted">м</span></dd></div>
+          <div class="health-row"><dt>Скорость</dt><dd><span data-value="speed">—</span> <span class="muted">м/с</span></dd></div>
+          <div class="health-row"><dt>Курс GPS</dt><dd class="course-value"><span class="course-angle"><span data-value="course">—</span> <span class="muted">°</span></span><span class="muted course-direction" data-value="direction"></span></dd></div>
+          <div class="health-row"><dt>Вертикальная скорость</dt><dd><span data-value="vertical">—</span> <span class="muted">м/с</span></dd></div>
+          <div class="health-row"><dt>Спутники</dt><dd data-value="satellites">—</dd></div>
+          <div class="health-row"><dt>Точность</dt><dd>± <span data-value="accuracy">—</span> <span class="muted">м</span></dd></div>
+          <div class="health-row"><dt data-gps-age-label>Позиция</dt><dd data-value="gps-age">Нет данных</dd></div>
+        </dl>
+      </section>
+      <section class="panel flight-health">
+        <h2>Аппарат</h2>
+        <div class="health-row"><span>Заряд батареи</span><span class="row"><span class="bar-track" hidden><i data-battery-bar></i></span><span><span data-value="battery_percent">—</span> %</span></span></div>
+        <div class="health-row"><span>Батарея</span><span><span data-value="battery_v">—</span> <span class="muted">В</span></span></div>
+        <div class="health-row"><span>Солнечные панели</span><span><span data-value="solar_v">—</span> <span class="muted">В</span></span></div>
+        <div class="health-row"><span>Температура</span><span><span data-value="temperature_c">—</span> <span class="muted">°C</span></span></div>
+        <div class="subdivider"></div>
+        <div class="health-row"><span>RSSI</span><span><span data-value="rssi_dbm">—</span> <span class="muted">dBm</span></span></div>
+        <div class="health-row"><span>SNR</span><span><span data-value="snr_db">—</span> <span class="muted">dB</span></span></div>
+      </section>
+    </aside>
+  </div>
+  <div class="flight-chart-grid" id="telemetry">
+    <section class="panel chart-panel"><header class="panel-header"><h2>Угловая скорость</h2><span class="row"><span class="muted chart-unit">°/с</span></span></header><div class="chart-legend"><span class="axis-x"><i aria-hidden="true"></i>Ось X</span><span class="axis-y"><i aria-hidden="true"></i>Ось Y</span><span class="axis-z"><i aria-hidden="true"></i>Ось Z</span></div><div class="chart-wrap" data-chart="gyro"></div></section>
+    <section class="panel chart-panel"><header class="panel-header"><h2>Ускорение</h2><span class="row"><span class="muted chart-unit">м/с²</span></span></header><div class="chart-legend"><span class="axis-x"><i aria-hidden="true"></i>Ось X</span><span class="axis-y"><i aria-hidden="true"></i>Ось Y</span><span class="axis-z"><i aria-hidden="true"></i>Ось Z</span></div><div class="chart-wrap" data-chart="accel"></div></section>
+    <section class="panel chart-panel"><header class="panel-header"><h2>Батарея</h2><span class="row"><span class="mono" data-value="battery_v">—</span><span class="muted chart-unit">В</span></span></header><div class="chart-wrap" data-chart="voltage"></div></section>
+    <section class="panel chart-panel"><header class="panel-header"><h2>Солнечные панели</h2><span class="row"><span class="mono" data-value="solar_v">—</span><span class="muted chart-unit">В</span></span></header><div class="chart-wrap" data-chart="solar"></div></section>
+    <section class="panel chart-panel"><header class="panel-header"><h2>Радиоканал</h2><span class="row"><span class="mono" data-value="rssi_dbm">—</span><span class="muted chart-unit">dBm</span></span></header><div class="chart-wrap" data-chart="signal"></div></section>
+  </div>
+  <noscript><p>Для карты и приёма телеметрии включите JavaScript.</p></noscript>
+</main>
+</body>
+</html>
