@@ -73,3 +73,33 @@ test('the demonstration route starts at KubSU and remains near the launch site',
     assert.ok(Math.abs(gps.longitude_deg-start.longitude_deg)<.1);
   }
 });
+
+test('v2 fields preserve zero, independent battery validity and source identity', () => {
+  const source = {spacecraft_id:1, session_id:7, packet_id:44, uptime_ms:0, protocol_version:2};
+  const p = normalizePacket(packet(8, {
+    gps:{...gps, fix:'2d', altitude_m:9}, compass_heading_deg:0,
+    magnetometer_uT:{x:0, y:-12.5, z:48.2},
+    batteries:{1:{voltage_v:0, percent:101}, 2:{percent:0}, 3:{voltage_v:3.817, percent:20}},
+    transistors:{1:0, 2:1, 3:true},
+  }, {source}));
+  assert.deepEqual(p.source, source);
+  assert.deepEqual(p.data.batteries, {
+    1:{voltage_v:0,percent:null},2:{voltage_v:null,percent:0},3:{voltage_v:3.817,percent:20},
+  });
+  assert.deepEqual(p.data.transistors, {1:0,2:1,3:null});
+  assert.equal(p.data.compass_heading_deg, 0);
+  assert.deepEqual(p.data.magnetometer_uT, {x:0,y:-12.5,z:48.2});
+  assert.equal(p.data.gps.altitude_m, null);
+  assert.equal(normalizePacket(packet(1, {compass_heading_deg:360})).data.compass_heading_deg, null);
+  const csv = telemetryCSV([p]);
+  assert.match(csv, /source_packet_id/);
+  assert.match(csv, /battery_3_voltage_v/);
+  assert.match(csv, /transistor_3/);
+  assert.match(csv, /"3\.817"/);
+});
+
+test('a change of onboard session splits a route within one station session', () => {
+  const source = {spacecraft_id:1,session_id:7,packet_id:2,uptime_ms:1,protocol_version:2};
+  const points = [packet(10,{gps},{source}),packet(11,{gps},{source:{...source,session_id:8}})].map(normalizePacket);
+  assert.deepEqual(trackSegments(points,10000).map(segment=>segment.length),[1,1]);
+});

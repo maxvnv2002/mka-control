@@ -7,19 +7,63 @@
   <title>Траектория — МКА Control</title>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="assets/styles.css?v=gps-panel-1">
+  <link rel="stylesheet" href="assets/styles.css?v=power-1">
   <script src="assets/vendor/leaflet/leaflet.js" defer></script>
-  <script type="module" src="assets/app.js?v=gps-panel-1"></script>
+  <script type="module" src="assets/app.js?v=power-1"></script>
 </head>
 <body class="flight">
 <a href="#main" class="skip-link">К содержимому</a>
 <main class="flight-content" id="main">
   <div class="session-actions">
     <span class="reception-status" role="status"><i class="dot" aria-hidden="true"></i><span data-stream-label>Подключение…</span></span>
-    <button class="button transmission-button" data-transmission data-state="unknown" aria-label="Остановить передачу" title="Управление МКА недоступно" disabled><span data-icon="stop" aria-hidden="true"></span><span>Остановить передачу</span></button>
+    <button class="button transmission-button" data-transmission data-state="unknown" aria-label="Остановить передачу" title="Управление МКА недоступно" disabled hidden><span data-icon="stop" aria-hidden="true"></span><span>Остановить передачу</span></button>
     <button class="button" data-export aria-label="CSV — скачать доступные пакеты" disabled><span data-icon="download" aria-hidden="true"></span><span>CSV</span></button>
+    <div class="journal-dock">
+      <button class="button journal-trigger" type="button" popovertarget="command-journal">Журнал команд<span class="journal-count" data-journal-count hidden></span></button>
+      <section id="command-journal" class="panel command-journal" popover aria-labelledby="journal-heading">
+        <header class="dashboard-heading">
+          <h2 id="journal-heading">Журнал команд</h2>
+          <button type="button" class="icon-button" popovertarget="command-journal" popovertargetaction="hide" aria-label="Закрыть журнал"><span data-icon="close" aria-hidden="true"></span></button>
+        </header>
+        <p class="dashboard-note" data-journal-note>Команды ещё не поступали.</p>
+        <div data-command-journal></div>
+      </section>
+    </div>
   </div>
   <p class="data-warning" data-data-warning role="status" hidden></p>
+  <p class="data-warning" data-station-warning role="status" hidden></p>
+  <section class="panel link-panel" aria-labelledby="radio-heading">
+    <h2 id="radio-heading">Радиосвязь</h2>
+    <dl class="link-grid">
+      <div><dt>Веб-соединение</dt><dd data-link="web">Подключение…</dd></div>
+      <div><dt>Телеметрия</dt><dd data-link="telemetry">Ожидание данных</dd></div>
+      <div><dt>Управление</dt><dd data-link="control">Нет данных</dd></div>
+      <div><dt>Последний пакет</dt><dd data-link="last">—</dd></div>
+    </dl>
+    <details class="link-details">
+      <summary>Диагностика</summary>
+      <dl class="link-grid">
+        <div><dt>Принято измерений</dt><dd data-link="accepted">—</dd></div>
+        <div><dt>Ошибки CRC</dt><dd data-link="crc">—</dd></div>
+        <div><dt>Ошибки декодирования</dt><dd data-link="decode">—</dd></div>
+        <div><dt>Отправки / ACK</dt><dd data-link="exchange">—</dd></div>
+        <div><dt>Настройка мощности станции</dt><dd data-link="ground-power">—</dd></div>
+        <div><dt>Запуск передачи</dt><dd data-link="tx-startup">—</dd></div>
+        <div><dt>E220 станции</dt><dd data-link="radio-init">—</dd></div>
+        <div><dt>Мощность МКА</dt><dd data-link="craft-power">—</dd></div>
+        <div><dt>Потеря кадров / доставка</dt><dd data-link="delivery">—</dd></div>
+        <div><dt>Последний ответ МКА</dt><dd data-link="last-exchange">—</dd></div>
+      </dl>
+    </details>
+    <details class="link-details">
+      <summary>Мощность передатчиков</summary>
+      <div class="power-settings" data-power-settings></div>
+    </details>
+    <details class="link-details" data-storage hidden>
+      <summary>Хранилище <span class="muted" data-storage-mode></span></summary>
+      <dl class="link-grid" data-storage-details></dl>
+    </details>
+  </section>
   <div class="flight-main">
     <section class="panel flight-map" id="gps">
       <div class="map-container" data-map>
@@ -37,35 +81,86 @@
       <section class="panel position-panel">
         <h2>Положение</h2>
         <dl class="position-readings">
+          <div class="health-row"><dt>Фиксация GPS</dt><dd data-value="gps-fix">—</dd></div>
           <div class="health-row"><dt>Координаты</dt><dd class="mono" data-value="coordinates">—</dd></div>
           <div class="health-row"><dt>Высота GPS</dt><dd><span data-value="altitude">—</span> <span class="muted">м</span></dd></div>
-          <div class="health-row"><dt>Скорость</dt><dd><span data-value="speed">—</span> <span class="muted">м/с</span></dd></div>
-          <div class="health-row"><dt>Курс GPS</dt><dd class="course-value"><span class="course-angle"><span data-value="course">—</span> <span class="muted">°</span></span><span class="muted course-direction" data-value="direction"></span></dd></div>
-          <div class="health-row"><dt>Вертикальная скорость</dt><dd><span data-value="vertical">—</span> <span class="muted">м/с</span></dd></div>
-          <div class="health-row"><dt>Спутники</dt><dd data-value="satellites">—</dd></div>
-          <div class="health-row"><dt>Точность</dt><dd>± <span data-value="accuracy">—</span> <span class="muted">м</span></dd></div>
+          <div class="health-row" hidden><dt>Скорость</dt><dd><span data-value="speed">—</span> <span class="muted">м/с</span></dd></div>
+          <div class="health-row" hidden><dt>Курс GPS</dt><dd class="course-value"><span class="course-angle"><span data-value="course">—</span> <span class="muted">°</span></span><span class="muted course-direction" data-value="direction"></span></dd></div>
+          <div class="health-row" hidden><dt>Вертикальная скорость</dt><dd><span data-value="vertical">—</span> <span class="muted">м/с</span></dd></div>
+          <div class="health-row" hidden><dt>Спутники</dt><dd data-value="satellites">—</dd></div>
+          <div class="health-row" hidden><dt>Точность</dt><dd>± <span data-value="accuracy">—</span> <span class="muted">м</span></dd></div>
+          <div class="health-row"><dt>Обновление GPS</dt><dd data-value="gps-time">—</dd></div>
           <div class="health-row"><dt data-gps-age-label>Позиция</dt><dd data-value="gps-age">Нет данных</dd></div>
         </dl>
       </section>
       <section class="panel flight-health">
         <h2>Аппарат</h2>
-        <div class="health-row"><span>Заряд батареи</span><span class="row"><span class="bar-track" hidden><i data-battery-bar></i></span><span><span data-value="battery_percent">—</span> %</span></span></div>
-        <div class="health-row"><span>Батарея</span><span><span data-value="battery_v">—</span> <span class="muted">В</span></span></div>
-        <div class="health-row"><span>Солнечные панели</span><span><span data-value="solar_v">—</span> <span class="muted">В</span></span></div>
+        <div class="health-row" hidden><span>Заряд батареи</span><span class="row"><span class="bar-track" hidden><i data-battery-bar></i></span><span><span data-value="battery_percent">—</span> %</span></span></div>
+        <div class="health-row" hidden><span>Батарея</span><span><span data-value="battery_v">—</span> <span class="muted">В</span></span></div>
+        <div class="health-row" hidden><span>Солнечные панели</span><span><span data-value="solar_v">—</span> <span class="muted">В</span></span></div>
+        <div class="health-row sensor-row"><span>Компас</span><span class="mono" data-value="compass">—</span></div>
+        <div class="health-row sensor-row"><span>Гироскоп X / Y / Z</span><span class="mono" data-value="gyro-live">—</span></div>
+        <div class="health-row sensor-row"><span>Ускорение X / Y / Z</span><span class="mono" data-value="accel-live">—</span></div>
+        <div class="health-row sensor-row"><span>Магнитное поле X / Y / Z</span><span class="mono" data-value="mag-live">—</span></div>
+        <div class="health-row sensor-row"><span>Время на борту</span><span class="mono" data-value="onboard-time">—</span></div>
         <div class="health-row"><span>Температура</span><span><span data-value="temperature_c">—</span> <span class="muted">°C</span></span></div>
         <div class="subdivider"></div>
         <div class="health-row"><span>RSSI</span><span><span data-value="rssi_dbm">—</span> <span class="muted">dBm</span></span></div>
-        <div class="health-row"><span>SNR</span><span><span data-value="snr_db">—</span> <span class="muted">dB</span></span></div>
+        <div class="health-row" hidden><span>SNR</span><span><span data-value="snr_db">—</span> <span class="muted">dB</span></span></div>
       </section>
     </aside>
   </div>
+  <template id="power-form-template">
+    <form class="panel dashboard-card power-form">
+      <h3></h3>
+      <dl class="card-readings">
+        <div><dt>Подтверждена</dt><dd data-power-confirmed>—</dd></div>
+        <div><dt>Предел прошивки</dt><dd data-power-limit>—</dd></div>
+      </dl>
+      <label>Новая мощность <select disabled></select></label>
+      <label hidden><input type="checkbox"> Питание проверено, режим испытаний разрешён</label>
+      <button class="button" type="submit" disabled>Применить мощность</button>
+      <p class="dashboard-note" role="status" data-power-note></p>
+    </form>
+  </template>
   <div class="flight-chart-grid" id="telemetry">
     <section class="panel chart-panel"><header class="panel-header"><h2>Угловая скорость</h2><span class="row"><span class="muted chart-unit">°/с</span></span></header><div class="chart-legend"><span class="axis-x"><i aria-hidden="true"></i>Ось X</span><span class="axis-y"><i aria-hidden="true"></i>Ось Y</span><span class="axis-z"><i aria-hidden="true"></i>Ось Z</span></div><div class="chart-wrap" data-chart="gyro"></div></section>
     <section class="panel chart-panel"><header class="panel-header"><h2>Ускорение</h2><span class="row"><span class="muted chart-unit">м/с²</span></span></header><div class="chart-legend"><span class="axis-x"><i aria-hidden="true"></i>Ось X</span><span class="axis-y"><i aria-hidden="true"></i>Ось Y</span><span class="axis-z"><i aria-hidden="true"></i>Ось Z</span></div><div class="chart-wrap" data-chart="accel"></div></section>
-    <section class="panel chart-panel"><header class="panel-header"><h2>Батарея</h2><span class="row"><span class="mono" data-value="battery_v">—</span><span class="muted chart-unit">В</span></span></header><div class="chart-wrap" data-chart="voltage"></div></section>
-    <section class="panel chart-panel"><header class="panel-header"><h2>Солнечные панели</h2><span class="row"><span class="mono" data-value="solar_v">—</span><span class="muted chart-unit">В</span></span></header><div class="chart-wrap" data-chart="solar"></div></section>
-    <section class="panel chart-panel"><header class="panel-header"><h2>Радиоканал</h2><span class="row"><span class="mono" data-value="rssi_dbm">—</span><span class="muted chart-unit">dBm</span></span></header><div class="chart-wrap" data-chart="signal"></div></section>
+    <section class="panel chart-panel"><header class="panel-header"><h2>Магнитометр</h2><span class="muted chart-unit">мкТл</span></header><div class="chart-legend"><span class="axis-x"><i aria-hidden="true"></i>Ось X</span><span class="axis-y"><i aria-hidden="true"></i>Ось Y</span><span class="axis-z"><i aria-hidden="true"></i>Ось Z</span></div><div class="chart-wrap" data-chart="mag"></div></section>
+    <section class="panel chart-panel"><header class="panel-header"><h2>Температура</h2><span class="muted chart-unit">°C</span></header><div class="chart-wrap" data-chart="temperature"></div></section>
+    <section class="panel chart-panel"><header class="panel-header"><h2>Компас</h2><span class="muted chart-unit">°</span></header><div class="chart-wrap" data-chart="heading"></div></section>
+    <section class="panel chart-panel"><header class="panel-header"><h2>Напряжение батарей</h2><span class="muted chart-unit">В</span></header><div class="chart-legend"><span class="axis-x"><i aria-hidden="true"></i>Батарея 1</span><span class="axis-y"><i aria-hidden="true"></i>Батарея 2</span><span class="axis-z"><i aria-hidden="true"></i>Батарея 3</span></div><div class="chart-wrap" data-chart="batteries"></div></section>
+    <section class="panel chart-panel"><header class="panel-header"><h2>Заряд батарей</h2><span class="muted chart-unit">%</span></header><div class="chart-legend"><span class="axis-x"><i aria-hidden="true"></i>Батарея 1</span><span class="axis-y"><i aria-hidden="true"></i>Батарея 2</span><span class="axis-z"><i aria-hidden="true"></i>Батарея 3</span></div><div class="chart-wrap" data-chart="charge"></div></section>
+    <section class="panel chart-panel"><header class="panel-header"><h2>Транзисторы</h2><span class="muted chart-unit">0 / 1</span></header><div class="chart-legend"><span class="axis-x"><i aria-hidden="true"></i>Канал 1</span><span class="axis-y"><i aria-hidden="true"></i>Канал 2</span><span class="axis-z"><i aria-hidden="true"></i>Канал 3</span></div><div class="chart-wrap" data-chart="switches"></div></section>
+    <section class="panel chart-panel"><header class="panel-header"><h2>Радиоканал · RSSI</h2><span class="row"><span class="mono" data-value="rssi_dbm">—</span><span class="muted chart-unit">dBm</span></span></header><div class="chart-legend" aria-label="Ориентировочная шкала RSSI" data-signal-legend></div><div class="chart-wrap" data-chart="signal"></div></section>
   </div>
+  <section class="dashboard-section" aria-labelledby="commands-heading">
+    <div class="dashboard-heading">
+      <h2 id="commands-heading">Управление МКА</h2>
+      <span class="muted" data-pending-count></span>
+    </div>
+    <p class="dashboard-note" data-control-note></p>
+    <div class="dashboard-grid" data-transistors></div>
+  </section>
+  <template id="transistor-card-template">
+    <article class="panel dashboard-card transistor-card">
+      <header class="dashboard-heading">
+        <h3 data-title></h3>
+        <span class="state-chip" data-confirmed>—</span>
+      </header>
+      <dl class="card-readings transistor-readings">
+        <div><dt>Телеметрия</dt><dd data-reported>—</dd></div>
+        <div><dt>Последний ACK</dt><dd data-ack>—</dd></div>
+        <div><dt>Запрошено</dt><dd data-requested>—</dd></div>
+      </dl>
+      <button class="transistor-switch" type="button" role="switch" aria-checked="false" aria-disabled="true" data-switch>
+        <span class="switch-track" aria-hidden="true"></span>
+        <span data-switch-label aria-hidden="true">—</span>
+      </button>
+      <p class="dashboard-note command-feedback" role="status" data-feedback></p>
+      <p class="dashboard-note" data-comparison hidden></p>
+    </article>
+  </template>
   <noscript><p>Для карты и приёма телеметрии включите JavaScript.</p></noscript>
 </main>
 </body>

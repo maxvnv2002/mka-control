@@ -1,8 +1,14 @@
 // Web contract only. This does not configure the LoRa radio packet.
 export const config = {
-  source: 'mock', // 'mock' or 'sse'; ?source=sse overrides this for integration.
+  source: 'sse', // Use ?source=mock for development with the standalone web server.
   mockUrl: './data/telemetry.mock.json',
   sseUrl: '/api/telemetry/events',
+  stationStatusUrl: '/api/station/status',
+  latestUrl: '/api/telemetry/latest',
+  commandsUrl: '/api/commands',
+  powerUrl: '/api/radio',
+  stationPollMs: 5000,
+  stationTimeUrl: '/api/station/time',
   staleAfterMs: 10000,
   gapAfterMs: 10000,
   maxHistory: 1800,

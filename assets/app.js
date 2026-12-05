@@ -1,6 +1,9 @@
-import {config} from './config.js?v=kubsu-sites-1';
-import {createTelemetryStore, telemetryCSV} from './telemetry.js?v=real-data-2';
-import {startMockSource, startSSESource} from './sources.js?v=transmission-1';
+import {config} from './config.js?v=power-1';
+import {channels, createTelemetryStore, normalizePacket, sameCraftSession, telemetryCSV} from './telemetry.js?v=control-4';
+import {startMockSource, startSSESource, watchStation} from './sources.js?v=power-1';
+import {createCommandController, reconcile} from './commands.js?v=control-4';
+import {canCommand, mountControlView} from './control-view.js?v=power-1';
+import {mountPowerView} from './power-view.js?v=power-1';
 import {createTelemetryMap} from './map.js?v=route-clear-1';
 
 const icons = {
@@ -26,8 +29,17 @@ hydrateIcons();
 const requestedSource = new URLSearchParams(location.search).get('source');
 const mode = requestedSource === 'sse' || requestedSource === 'mock' ? requestedSource : config.source;
 const store = createTelemetryStore(config.maxHistory);
-const state = {transmission:'unknown', commandPending:false, commandTarget:null, commandError:false, connection:'connecting', invalid:0, visible:[]};
-let sourceController;
+const state = {transmission:'unknown', commandPending:false, commandTarget:null, commandError:false, connection:'connecting',
+  invalid:0, stationClock:null, station:null, stationChecked:false, snapshot:null, historyGap:false, visible:[]};
+let sourceController, stationObserver;
+const commands = createCommandController(config, renderControls);
+const renderControlView = mountControlView(commands, mode, (channel, target) => {
+  const {packet, fresh, station, connection} = controlState();
+  const reading = reconcile(channel, packet, commands.confirmation(channel, packet), fresh);
+  return !canCommand(mode, connection, station, packet, fresh) && !commands.busy(channel) &&
+    reading.confirmed != null && target !== reading.confirmed;
+});
+const renderPowerView = mountPowerView(config, mode, () => stationObserver?.refresh(), renderControls);
 const map = createTelemetryMap(config);
 const theme = getComputedStyle(document.body);
 const palette = ['--chart-x','--chart-y','--chart-z'].map(token => theme.getPropertyValue(token).trim());
@@ -35,12 +47,24 @@ const format = (value, digits=1) => value == null ? '—' : value.toLocaleString
 const packetPlurals = new Intl.PluralRules('ru-RU');
 const packetCount = count => `${format(count,0)} ${{one:'пакет',few:'пакета',many:'пакетов',other:'пакета'}[packetPlurals.select(count)]}`;
 const chartTime = timestamp => new Date(timestamp).toLocaleTimeString('ru-RU');
+const goodSignalDbm = -90, normalSignalDbm = -110;
+const signalZones = [
+  {level:'good', label:`Хорошо ≥ ${format(goodSignalDbm,0)} dBm`},
+  {level:'normal', label:`Нормально ${format(normalSignalDbm,0)}…${format(goodSignalDbm-1,0)} dBm`},
+  {level:'weak', label:`Плохо < ${format(normalSignalDbm,0)} dBm`},
+];
+document.querySelector('[data-signal-legend]').innerHTML = signalZones
+  .map(({level,label})=>`<span class="signal-key signal-${level}"><i aria-hidden="true"></i>${label}</span>`).join('');
 const chartDefinitions = {
   gyro:{name:'Угловая скорость',unit:'°/с',precision:3,labels:['Ось X','Ось Y','Ось Z'],read:p=>Object.values(p.data.gyro_deg_s),fallback:[-.6,.6]},
   accel:{name:'Ускорение',unit:'м/с²',precision:3,labels:['Ось X','Ось Y','Ось Z'],read:p=>Object.values(p.data.accel_m_s2),fallback:[-1,11]},
-  voltage:{name:'Напряжение батареи',unit:'В',precision:2,labels:['Батарея'],read:p=>[p.data.battery_v],fallback:[0,10]},
-  solar:{name:'Напряжение солнечных панелей',unit:'В',precision:2,labels:['Солнечные панели'],read:p=>[p.data.solar_v],fallback:[0,10]},
-  signal:{name:'Уровень сигнала',unit:'dBm',precision:1,labels:['RSSI'],read:p=>[p.data.radio.rssi_dbm],fallback:[-120,-90]},
+  mag:{name:'Магнитное поле',unit:'мкТл',precision:1,labels:['Ось X','Ось Y','Ось Z'],read:p=>Object.values(p.data.magnetometer_uT),fallback:[-50,50]},
+  temperature:{name:'Температура',unit:'°C',precision:2,labels:['Температура'],read:p=>[p.data.temperature_c],fallback:[0,40]},
+  heading:{name:'Компас',unit:'°',precision:1,labels:['Курс компаса'],read:p=>[p.data.compass_heading_deg],fallback:[0,360],angle:true},
+  batteries:{name:'Напряжение батарей',unit:'В',precision:3,labels:['Батарея 1','Батарея 2','Батарея 3'],read:p=>channels.map(i=>p.data.batteries[i].voltage_v),fallback:[0,5]},
+  charge:{name:'Заряд батарей',unit:'%',precision:1,labels:['Батарея 1','Батарея 2','Батарея 3'],read:p=>channels.map(i=>p.data.batteries[i].percent),fallback:[0,100]},
+  switches:{name:'Транзисторы',unit:'',precision:0,labels:['Канал 1','Канал 2','Канал 3'],read:p=>channels.map(i=>p.data.transistors[i]),fallback:[0,1],step:true},
+  signal:{name:'Уровень сигнала RSSI',unit:'dBm',precision:0,labels:['RSSI'],read:p=>[p.data.radio.rssi_dbm],fallback:[-130,-50]},
 };
 const chartNames = Object.fromEntries(Object.entries(chartDefinitions).map(([key,value])=>[key,value.name]));
 const chartModels = new WeakMap();
@@ -151,21 +175,34 @@ function renderChart(el){
   const values=packets.flatMap(definition.read).filter(value=>value!==null);
   let min=values.length?Math.min(...values):definition.fallback[0];
   let max=values.length?Math.max(...values):definition.fallback[1];
-  const padding=Math.max((max-min)*.15, .05);
-  min-=padding;max+=padding;
-  const tickDigits=type==='signal'?0:max-min<.5?2:1;
-  const labelLength=Math.max(...Array.from({length:5},(_,i)=>format(max-(max-min)*i/4,tickDigits).length));
+  const isSignal=type==='signal';
+  if(isSignal){
+    min=Math.min(definition.fallback[0],Math.floor(min/10)*10);
+    max=Math.max(definition.fallback[1],Math.ceil(max/10)*10);
+  }else{
+    const padding=Math.max((max-min)*.15, .05);
+    min-=padding;max+=padding;
+  }
+  const tickDigits=isSignal?0:max-min<.5?2:1;
+  const ticks=isSignal?[max,-70,goodSignalDbm,normalSignalDbm,min]:Array.from({length:5},(_,i)=>max-(max-min)*i/4);
+  const labelLength=Math.max(...ticks.map(value=>format(value,tickDigits).length));
   const left=Math.max(46,labelLength*fontSize*.64+12),right=10,top=fontSize+2,bottom=fontSize+18,w=Math.max(1,width-left-right),h=height-top-bottom;
   const start=packets[0]?.timestamp_ms??Date.now();
   const end=Math.max(start+1000,packets.at(-1)?.timestamp_ms??start+1000);
-  const colors=definition.labels.map((_,s)=>palette[type==='voltage'?1:type==='signal'||type==='solar'?2:s]);
-  const samples=packets.map(p=>({time:p.timestamp_ms,id:p.packet_id,
-    points:definition.read(p).map(value=>({value,y:value===null?null:top+h*(1-(value-min)/(max-min))}))}));
+  const colors=definition.labels.map((_,s)=>palette[isSignal?1:s]);
+  const yAt=value=>top+h*(1-(value-min)/(max-min));
+  const samples=packets.map(p=>({time:p.timestamp_ms,
+    points:definition.read(p).map(value=>({value,y:value===null?null:yAt(value)}))}));
+  const cuts=[max,goodSignalDbm,normalSignalDbm,min];
+  const bands=isSignal?signalZones.map(({level},i)=>{
+    const y=yAt(cuts[i]);
+    return `<rect class="signal-band signal-${level}" x="${left}" y="${y}" width="${w}" height="${yAt(cuts[i+1])-y}" aria-hidden="true"/>`;
+  }).join(''):'';
   let grid='',paths='';
-  for(let i=0;i<=4;i++){
-    const y=top+h*i/4,value=max-(max-min)*i/4;
+  for(const value of ticks){
+    const y=yAt(value);
     grid+=`<line class="chart-grid" x1="${left}" y1="${y}" x2="${width-right}" y2="${y}"/>`;
-    if(values.length)grid+=`<text x="${left-9}" y="${y+4}" text-anchor="end">${format(value,tickDigits)}</text>`;
+    if(values.length||isSignal)grid+=`<text x="${left-9}" y="${y+4}" text-anchor="end">${format(value,tickDigits)}</text>`;
   }
   const timeLabelWidth=(end-start<120000?8:5)*fontSize*.64;
   const timeTicks=w<timeLabelWidth*2+12?0:width<360||w<timeLabelWidth*5?2:4;
@@ -175,19 +212,26 @@ function renderChart(el){
     const time=new Date(timeTicks?start+(end-start)*i/timeTicks:end).toLocaleTimeString('ru-RU',options);
     grid+=`<text x="${x}" y="${height-6}" text-anchor="${i===timeTicks?'end':i===0?'start':'middle'}">${time}</text>`;
   }
+  const continuous = (index, series) => {
+    const before = packets[index - 1], after = packets[index];
+    return !!before && !!after && sameCraftSession(before, after) && after.packet_id === before.packet_id + 1 &&
+      after.timestamp_ms - before.timestamp_ms <= config.gapAfterMs &&
+      (!definition.angle || Math.abs(samples[index].points[series].value - samples[index - 1].points[series].value) <= 180);
+  };
   for(let s=0;s<definition.labels.length;s++){
     let d='',connected=false;
     samples.forEach((sample,i)=>{
       const y=sample.points[s].y;
       if(y===null){connected=false;return;}
-      const previous=samples[i-1];
-      if(previous&&(sample.time-previous.time>config.gapAfterMs||sample.id!==previous.id+1))connected=false;
+      if(!continuous(i,s))connected=false;
       const x=left+w*(sample.time-start)/(end-start);
       const next=samples[i+1];
-      if(!connected&&(!next||next.points[s].y===null||next.time-sample.time>config.gapAfterMs||next.id!==sample.id+1)){
+      if(!connected&&(!next||next.points[s].y===null||!continuous(i+1,s))){
         paths+=`<circle cx="${x}" cy="${y}" r="2" fill="${colors[s]}"/>`;
       }
-      d+=`${connected?'L':'M'}${x.toFixed(2)} ${y.toFixed(2)} `; connected=true;
+      if (connected && definition.step) d+=`H${x.toFixed(2)} V${y.toFixed(2)} `;
+      else d+=`${connected?'L':'M'}${x.toFixed(2)} ${y.toFixed(2)} `;
+      connected=true;
     });
     const dash=['','6 3','2 3'][s];
     paths+=`<path d="${d}" fill="none" stroke="${colors[s]}" stroke-width="1.65" stroke-dasharray="${dash}" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -199,7 +243,7 @@ function renderChart(el){
   const empty=!values.length?`<rect x="${left}" y="${top+h/2-14}" width="${w}" height="28" fill="var(--surface)"/><text x="${left+w/2}" y="${top+h/2+4}" text-anchor="middle">${packets.length?'Нет измерений':'Ожидание данных'}</text>`:'';
   el.tabIndex=values.length?0:-1;
   el.removeAttribute('aria-describedby');
-  el.innerHTML=`<svg class="telemetry-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${definition.name}. ${values.length?`Пакетов: ${packets.length}`:packets.length?'Нет измерений':'Ожидание данных'}">${grid}${paths}${empty}${inspection}</svg><div class="chart-tooltip" id="${el.dataset.tooltipId}" role="tooltip" hidden></div>`;
+  el.innerHTML=`<svg class="telemetry-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${definition.name}. ${values.length?`Пакетов: ${packets.length}`:packets.length?'Нет измерений':'Ожидание данных'}">${bands}${grid}${paths}${empty}${inspection}</svg><div class="chart-tooltip" id="${el.dataset.tooltipId}" role="tooltip" hidden></div>`;
   chartModels.set(el,{type,left,top,w,h,width,height,start,end,samples,colors,svg:el.querySelector('svg'),cursor:el.querySelector('.chart-cursor'),tooltip:el.querySelector('.chart-tooltip')});
   if(wasVisible&&samples.length){
     const index=samples.reduce((best,sample,i)=>Math.abs(sample.time-selectedTime)<Math.abs(samples[best].time-selectedTime)?i:best,0);
@@ -207,12 +251,61 @@ function renderChart(el){
   }
 }
 function renderAllCharts(){document.querySelectorAll('[data-chart]').forEach(renderChart);}
-new ResizeObserver(renderAllCharts).observe(document.querySelector('main'));
+let chartWidth;
+new ResizeObserver(([entry]) => {
+  const width = entry.contentRect.width;
+  if (width !== chartWidth) {
+    chartWidth = width;
+    renderAllCharts();
+  }
+}).observe(document.querySelector('main'));
 
 const setText=(name,value)=>document.querySelectorAll(`[data-value="${name}"]`).forEach(el=>{el.textContent=value;});
+function currentPacket() {
+  const latest = store.latest, snapshot = state.snapshot;
+  const stationBoot = state.station?.boot_id;
+  if (!snapshot) return latest;
+  if (snapshot.session_id === latest?.session_id) return latest.packet_id >= snapshot.packet_id ? latest : snapshot;
+  if (snapshot.source && stationBoot != null && snapshot.session_id === `station-${stationBoot}`) return snapshot;
+  return !latest || snapshot.timestamp_ms > latest.timestamp_ms ? snapshot : latest;
+}
+
+function currentConnection() {
+  const unreachable = mode === 'sse' &&
+    (navigator.onLine === false || (state.stationChecked && !state.station));
+  return unreachable && state.connection === 'connected' ? 'reconnecting' : state.connection;
+}
+
+function controlState() {
+  const packet = currentPacket();
+  const timestamp = Date.now();
+  const age = packet ? timestamp - packet.timestamp_ms : Infinity;
+  const sameBoot = !packet?.source || state.station?.boot_id == null ||
+    packet.session_id === `station-${state.station.boot_id}`;
+  return {packet, timestamp, station:state.station, connection:currentConnection(),
+    fresh: sameBoot && age >= -config.staleAfterMs && age <= config.staleAfterMs};
+}
+
+function renderControls() {
+  const current = controlState();
+  renderControlView(current);
+  renderPowerView(current);
+}
+
 function renderReadings(packet){
   const d=packet?.data,gps=d?.gps;
   const directions=['север','северо-восток','восток','юго-восток','юг','юго-запад','запад','северо-запад'];
+  const direction = angle => directions[Math.round(angle / 45) % 8];
+  const formatVector = (value, units, digits) => value && [value.x, value.y, value.z].some(axis => axis != null)
+    ? [value.x, value.y, value.z].map(axis => format(axis, digits)).join(' / ') + ' ' + units : '—';
+  setText('gps-fix', !gps ? '—' : {none:'Нет фиксации', '2d':'2D', '3d':'3D'}[gps.fix]);
+  setText('compass', d?.compass_heading_deg == null ? '—' :
+    `${format(d.compass_heading_deg)}° · ${direction(d.compass_heading_deg)}`);
+  setText('gyro-live', formatVector(d?.gyro_deg_s, '°/с', 2));
+  setText('accel-live', formatVector(d?.accel_m_s2, 'м/с²', 2));
+  setText('mag-live', formatVector(d?.magnetometer_uT, 'мкТл', 1));
+  const onboard = packet?.source?.uptime_ms ?? packet?.onboard_ms;
+  setText('onboard-time', onboard == null ? '—' : `${format(onboard / 1000, 1)} с`);
   setText('coordinates',gps?.valid?`${format(gps.latitude_deg,5)}; ${format(gps.longitude_deg,5)}`:'—');
   setText('speed',format(gps?.speed_m_s));
   setText('course',format(gps?.course_deg));
@@ -229,7 +322,7 @@ function renderReadings(packet){
 }
 function renderView(){
   state.visible=store.history.slice();
-  renderReadings(state.visible.at(-1));
+  renderReadings(currentPacket());
   map.render(state.visible);
   renderAllCharts();
   renderStatus();
@@ -257,20 +350,30 @@ function renderTransmission(){
   }
 }
 function renderStatus(){
-  const latest=store.latest;
-  const age=latest?Math.max(0,Math.floor((Date.now()-latest.timestamp_ms)/1000)):null;
-  const stale=age!==null&&age*1000>config.staleAfterMs;
+  const {packet:latest, fresh, timestamp, connection}=controlState();
+  const stale=Boolean(latest&&!fresh);
   const labels={connecting:'Подключение…',reconnecting:'Переподключение…',closed:'Соединение закрыто · обновите страницу',error:'Ошибка загрузки · обновите страницу',ended:'Нет новых данных'};
-  let label=labels[state.connection]||(latest?(stale?'Нет свежих пакетов':'Приём данных'):'Ожидание телеметрии');
-  if(state.transmission==='stopped'&&state.connection==='connected')label='Передача остановлена';
+  let label=labels[connection]||(latest?(stale?'Нет свежих пакетов':'Приём данных'):'Ожидание телеметрии');
+  if(state.transmission==='stopped'&&connection==='connected')label='Передача остановлена';
   document.querySelector('[data-stream-label]').textContent=label;
-  document.querySelector('.reception-status').classList.toggle('is-attention',state.transmission==='stopped'||stale||state.connection!=='connected'||!latest);
+  document.querySelector('.reception-status').classList.toggle('is-attention',state.transmission==='stopped'||stale||connection!=='connected'||!latest);
   const warning=document.querySelector('[data-data-warning]');
   warning.textContent=state.invalid?`Отклонено некорректных пакетов: ${state.invalid}`:'';
   warning.hidden=!state.invalid;
+  const stationWarning=document.querySelector('[data-station-warning]');
+  stationWarning.textContent=[
+    state.stationClock===false?'Часы станции не синхронизированы. Проверьте дату и время на устройстве.':'',
+    state.historyGap?'Часть истории недоступна в текущем потоке.':'',
+    state.station?.storage?.enabled===false?(state.station.storage.archive_mode==='sd'
+      ?'История для веб хранится в RAM станции. Долговременный архив записывается на microSD.'
+      :'История телеметрии доступна в RAM станции. Долговременный архив недоступен.'):'',
+  ].filter(Boolean).join(' ');
+  stationWarning.hidden=!stationWarning.textContent;
   document.querySelector('[data-export]').disabled=!store.history.length;
-  const positionPacket=[...state.visible].reverse().find(p=>p.data.gps.valid);
-  const gpsStale=positionPacket&&(!state.visible.at(-1)?.data.gps.valid||Date.now()-positionPacket.timestamp_ms>config.staleAfterMs);
+  const positionPacket = latest?.data.gps.valid ? latest : state.visible.findLast(p=>p.data.gps.valid);
+  const gpsStale = positionPacket && (!latest?.data.gps.valid || !fresh ||
+    !sameCraftSession(positionPacket, latest) || timestamp-positionPacket.timestamp_ms>config.staleAfterMs);
+  setText('gps-time', positionPacket ? chartTime(positionPacket.timestamp_ms) : '—');
   document.querySelector('[data-gps-age-label]').textContent=gpsStale?'Последняя позиция':'Позиция';
   setText('gps-age',positionPacket?`${Math.max(0,Math.floor((Date.now()-positionPacket.timestamp_ms)/1000))} с назад`:'Нет данных');
   document.querySelector('[data-value="gps-age"]').classList.toggle('is-stale',Boolean(gpsStale));
@@ -280,6 +383,7 @@ function renderStatus(){
   document.querySelector('[data-map-gps-label]').textContent=positionPacket?(gpsStale?'GPS устарел':'GPS'):'Нет GPS';
   map.refresh();
   renderTransmission();
+  renderControls();
 }
 function toast(message){
   let el=document.querySelector('.toast');
@@ -313,14 +417,81 @@ const handlers={
     try{if(store.add(raw)){scheduleRender();renderStatus();}}
     catch{handlers.invalid();}
   },
-  status(value){state.connection=value;renderStatus();},
+  status(value){
+    const wasConnected = state.connection === 'connected';
+    state.connection=value;
+    if (value === 'connected' && !wasConnected) stationObserver?.reconnect();
+    renderStatus();
+  },
+  command(value){commands.ingest(value);},
+  power(){stationObserver?.refresh();},
+  clock(value){state.stationClock=value;renderStatus();},
+  historyGap(){state.historyGap=true;renderStatus();},
   transmission(value){state.transmission=value;renderStatus();},
   invalid(){state.invalid++;renderStatus();},
 };
 try{
-  sourceController=mode==='mock'?await startMockSource(config,handlers):startSSESource(config,handlers);
+  if (mode === 'mock') sourceController = await startMockSource(config, handlers);
+  else {
+    sourceController = startSSESource(config, handlers);
+    let lastStationBoot;
+    stationObserver = watchStation(config, {
+      station(value) {
+        if (value) {
+          const knownBoot = lastStationBoot !== undefined;
+          const restarted = knownBoot && lastStationBoot !== value.boot_id;
+          const recovered = knownBoot && state.station === null;
+          if (restarted) {
+            state.snapshot = null;
+            state.stationClock = null;
+          }
+          lastStationBoot = value.boot_id;
+          commands.setStation(value.boot_id, value.radio.command_session_id ?? null);
+          // A reset can leave the browser waiting on an old TCP stream even after HTTP recovers.
+          if (restarted || recovered || state.connection === 'closed') {
+            sourceController?.stop();
+            state.connection = 'reconnecting';
+            sourceController = startSSESource(config, handlers);
+          }
+        }
+        state.station = value;
+        state.stationChecked = true;
+        renderStatus();
+      },
+      snapshot(raw) {
+        try {
+          const packet = normalizePacket(raw);
+          if (!packet.source || packet.session_id === `station-${state.station?.boot_id}`) {
+            state.snapshot = packet;
+            renderReadings(currentPacket());
+            renderStatus();
+          }
+        } catch {handlers.invalid();}
+      },
+      needsSnapshot: () => currentConnection() !== 'connected' || !controlState().fresh,
+    });
+  }
 }catch{state.connection='error';renderStatus();}
 renderStatus();
-setInterval(renderStatus,1000);
-window.addEventListener('pagehide',()=>sourceController?.stop());
+function refreshConnection() {
+  if (navigator.onLine) stationObserver?.reconnect();
+  renderStatus();
+}
+if (mode === 'sse') {
+  window.addEventListener('online', refreshConnection);
+  window.addEventListener('offline', refreshConnection);
+}
+const statusTimer = setInterval(()=>{
+  commands.tick(currentConnection() === 'connected');
+  renderStatus();
+},1000);
+window.addEventListener('pagehide',()=>{
+  window.removeEventListener('online', refreshConnection);
+  window.removeEventListener('offline', refreshConnection);
+  clearInterval(statusTimer);
+  clearTimeout(renderTimer);
+  sourceController?.stop();
+  stationObserver?.stop();
+  commands.stop();
+});
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});

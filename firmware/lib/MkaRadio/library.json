@@ -1,0 +1,5 @@
+{
+  "name": "MkaRadio",
+  "version": "0.1.0",
+  "build": { "srcFilter": ["+<*>"] }
+}

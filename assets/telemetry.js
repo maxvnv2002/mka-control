@@ -5,6 +5,24 @@ const bounded = (value, min, max) => {
 };
 const vector = value => Object.fromEntries(['x','y','z'].map(axis => [axis, finite(value?.[axis])]));
 
+export const channels = [1, 2, 3];
+export const uint32 = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+const channelState = value => value === 0 || value === 1 ? value : null;
+
+function sourceOf(value) {
+  if (value?.protocol_version !== 2 || !Number.isInteger(value.spacecraft_id) ||
+      value.spacecraft_id < 0 || value.spacecraft_id > 255 ||
+      !uint32(value.session_id) || !uint32(value.packet_id) || !uint32(value.uptime_ms)) return null;
+  const {spacecraft_id, session_id, packet_id, uptime_ms, protocol_version} = value;
+  return {spacecraft_id, session_id, packet_id, uptime_ms, protocol_version};
+}
+
+export function sameCraftSession(a, b) {
+  if (!a?.source && !b?.source) return a?.session_id === b?.session_id;
+  return !!a?.source && !!b?.source && a.source.spacecraft_id === b.source.spacecraft_id &&
+    a.source.session_id === b.source.session_id;
+}
+
 // Unknown measurement fields are ignored, optional fields remain null, never zero.
 export function normalizePacket(raw) {
   if (!raw || raw.version !== 1 || typeof raw.session_id !== 'string' || !raw.session_id.length ||
@@ -13,12 +31,22 @@ export function normalizePacket(raw) {
       !raw.data || typeof raw.data !== 'object' || Array.isArray(raw.data)) {
     throw new Error('Некорректный пакет или неподдерживаемая версия');
   }
-  const d = raw.data, gps = d.gps;
+  const d = raw.data, gps = d.gps, heading = finite(d.compass_heading_deg);
   const lat = bounded(gps?.latitude_deg, -90, 90), lng = bounded(gps?.longitude_deg, -180, 180);
   const fix = ['2d', '3d'].includes(gps?.fix) ? gps.fix : 'none';
   return {
     version: 1, session_id: raw.session_id, packet_id: raw.packet_id, timestamp_ms: raw.timestamp_ms,
+    source: sourceOf(raw.source),
+    onboard_ms: uint32(raw.onboard_ms) ? raw.onboard_ms : null,
     data: {
+      compass_heading_deg: heading !== null && heading >= 0 && heading < 360 ? heading : null,
+      magnetometer_uT: vector(d.magnetometer_uT),
+      batteries: Object.fromEntries(channels.map(channel => {
+        const battery = d.batteries?.[channel];
+        return [channel, {voltage_v: bounded(battery?.voltage_v, 0, Infinity),
+          percent: bounded(battery?.percent, 0, 100)}];
+      })),
+      transistors: Object.fromEntries(channels.map(channel => [channel, channelState(d.transistors?.[channel])])),
       battery_v: bounded(d.battery_v, 0, Infinity),
       battery_percent: bounded(d.battery_percent, 0, 100),
       solar_v: bounded(d.solar_v, 0, Infinity),
@@ -27,7 +55,7 @@ export function normalizePacket(raw) {
       gps: {
         fix, latitude_deg: lat, longitude_deg: lng,
         valid: fix !== 'none' && lat !== null && lng !== null,
-        altitude_m: finite(gps?.altitude_m), speed_m_s: bounded(gps?.speed_m_s, 0, Infinity),
+        altitude_m: raw.source?.protocol_version === 2 && fix !== '3d' ? null : finite(gps?.altitude_m), speed_m_s: bounded(gps?.speed_m_s, 0, Infinity),
         course_deg: bounded(gps?.course_deg, 0, 359.999999),
         vertical_speed_m_s: finite(gps?.vertical_speed_m_s),
         satellites: Number.isInteger(gps?.satellites) ? bounded(gps.satellites, 0, 255) : null,
@@ -71,7 +99,7 @@ export function trackSegments(history, gapAfterMs) {
   const segments = []; let segment = [], previous = null;
   for (const packet of history) {
     if (!packet.data.gps.valid) { segment = []; previous = null; continue; }
-    if (!previous || packet.packet_id !== previous.packet_id + 1 || packet.timestamp_ms - previous.timestamp_ms > gapAfterMs) {
+    if (!previous || !sameCraftSession(packet, previous) || packet.packet_id !== previous.packet_id + 1 || packet.timestamp_ms - previous.timestamp_ms > gapAfterMs) {
       segment = []; segments.push(segment);
     }
     segment.push([packet.data.gps.latitude_deg, packet.data.gps.longitude_deg]);
@@ -88,6 +116,16 @@ export const csvColumns = [
   ...['latitude_deg','longitude_deg','altitude_m','speed_m_s','course_deg','vertical_speed_m_s','fix','satellites','accuracy_m']
     .map(key => [`gps_${key}`, p => p.data.gps[key]]),
   ['rssi_dbm', p => p.data.radio.rssi_dbm], ['snr_db', p => p.data.radio.snr_db],
+  ['spacecraft_id', p => p.source?.spacecraft_id], ['source_session_id', p => p.source?.session_id],
+  ['source_packet_id', p => p.source?.packet_id], ['onboard_ms', p => p.source?.uptime_ms ?? p.onboard_ms],
+  ['radio_protocol_version', p => p.source?.protocol_version],
+  ['compass_heading_deg', p => p.data.compass_heading_deg],
+  ...['x','y','z'].map(axis => [`magnetometer_uT_${axis}`, p => p.data.magnetometer_uT[axis]]),
+  ...channels.flatMap(channel => [
+    [`battery_${channel}_voltage_v`, p => p.data.batteries[channel].voltage_v],
+    [`battery_${channel}_percent`, p => p.data.batteries[channel].percent],
+    [`transistor_${channel}`, p => p.data.transistors[channel]],
+  ]),
 ];
 const csvCell = value => {
   // Guard spreadsheet formula injection in externally supplied session IDs.
